@@ -4,6 +4,7 @@ import {authenticated,safePost,configured} from '../lib/session.js'
 import {connection,command} from '../lib/redis.js'
 import {keys,report,runTick} from '../lib/paper-runner.js'
 import {runnerMarket} from './market.js'
+import {refreshDayContext} from '../lib/day-context.js'
 function signature(){
  return createHmac('sha256',process.env.JWT_SECRET).update('laxmi:paper-scan:v1').digest('hex')
 }
@@ -26,6 +27,14 @@ export async function schedule(){
  if(!response.ok||!(await response.json()).scheduleId)throw Error('schedule')
  return id
 }
+// Called by the production build and by the existing repair action.
+export async function provisionRunner({redis=command,install=schedule,env=process.env}={}){
+ if(!env.INDMONEY_CLIENT_ID||!env.INDMONEY_MPIN||!env.INDMONEY_TOTP_SECRET)throw Error('Complete automatic INDmoney renewal first.')
+ await redis(['PING'])
+ const id=await install()
+ await redis(['SET',keys[4],id])
+ return id
+}
 export default async function runner(req,res){
  res.setHeader('Cache-Control','private, no-store')
  const fail=(status,error)=>res.status(status).json({error})
@@ -35,14 +44,11 @@ export default async function runner(req,res){
  if(!process.env.QSTASH_TOKEN?.trim())return fail(503,'Add QSTASH_TOKEN in Vercel Production and redeploy.')
  if(!connection())return fail(503,'Connect Upstash Redis to enable background scans.')
  try{
- if(scheduled){const status=await runTick(runnerMarket);await brief(Date.now(),report,command);return res.json({status})}
+ if(scheduled){const status=await runTick(runnerMarket);await Promise.allSettled([brief(Date.now(),report,command),refreshDayContext(Date.now(),command)]);return res.json({status})}
  const op=req.body?.op
  if(op==='enable'){
  if(!process.env.INDMONEY_CLIENT_ID||!process.env.INDMONEY_MPIN||!process.env.INDMONEY_TOTP_SECRET)return fail(503,'Complete automatic INDmoney renewal first.')
- await command(['PING'])
- let id
- try{id=await schedule()}catch{return fail(502,'Check QSTASH_TOKEN, QSTASH_URL and the production domain.')}
- await command(['SET',keys[4],id])
+ try{await provisionRunner()}catch{return fail(502,'Check QSTASH_TOKEN, QSTASH_URL, Redis and the production domain.')}
  }else if(op==='pause'||op==='resume'){
  await command(['SET',keys[3],op==='pause'?'1':'0'])
  }else if(op!=='status')return fail(400,'Invalid action.')

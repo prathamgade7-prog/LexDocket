@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {windowAt,runTick,keys} from '../lib/paper-runner.js'
-import runner,{schedule} from '../api/runner.js'
+import runner,{schedule,provisionRunner} from '../api/runner.js'
 import {cookie} from '../lib/session.js'
 const at=(hhmm,d=17)=>Date.parse('2026-12-'+d+'T'+hhmm+':00+05:30')
 function mockRedis(){
@@ -82,4 +82,32 @@ test('runner rejects forged callbacks and installs a fixed production target',as
  }
  assert.equal(await schedule(),'laxmi-paper-example')
  global.fetch=old
+})
+test('Day Trader starts automatically without a separate enable flag and persists through scheduled scans',async()=>{
+ const {cmd,journal,store}=mockRedis()
+ // Old deployments may still have a separate, disabled Day Trader flag.
+ store.set('{laxmi}:runner:day-trader-enabled','0')
+ let t=at('10:15')
+ const load=async()=>{
+ const a=sample(t).items[0]
+ a.bars=a.bars.map((b,i)=>({...b,l:99,h:i===59?104:101}))
+ a.askQty=10000;a.bidQty=10000
+ return {items:[a]}
+ }
+ await runTick(load,cmd,()=>t)
+ const trade=[...journal.values()].find(x=>x.source==='Day Trader')
+ assert.ok(trade);assert.ok(trade.cost<=20000)
+ t=at('15:30')
+ await runTick(load,cmd,()=>t)
+ const pending=[...journal.values()].find(x=>x.source==='Day Trader')
+ assert.equal(pending.unresolved,true);assert.equal(pending.pnl,undefined)
+})
+test('production provisioning installs the shared schedule and records it without a UI action',async()=>{
+ const calls=[]
+ const env={INDMONEY_CLIENT_ID:'client',INDMONEY_MPIN:'mpin',INDMONEY_TOTP_SECRET:'totp'}
+ const redis=async args=>{calls.push(args);return 'OK'}
+ const install=async()=>{calls.push('install');return 'schedule-1'}
+ assert.equal(await provisionRunner({redis,install,env}),'schedule-1')
+ assert.deepEqual(calls,[['PING'],'install',['SET',keys[4],'schedule-1']])
+ await assert.rejects(provisionRunner({redis,install,env:{}}),/automatic INDmoney renewal/)
 })

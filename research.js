@@ -83,6 +83,7 @@ function table(records,historical=false,chains=false,rows=null){
  }).join('')
 }
 function entry(r){
+ if(r.source==='Day Trader')return '<article><b>Day Trader · '+esc(r.name)+'</b><small>'+esc(date(r.start))+' IST</small><p>'+esc(r.unresolved?'Unresolved; capital reserved':r.end?r.reason:'Open paper position')+'</p>Entry '+dayMoney(r.entry)+' · Stop '+dayMoney(r.stop)+' · Target '+dayMoney(r.target)+'<br>Exit '+dayMoney(r.exit)+' · Net '+dayMoney(r.pnl)+'</article>'
  return '<article><b>'+esc(r.source||'Manual')+' '+esc(r.version||'legacy')+' '+esc(r.sources?.join(', '))+' · '+esc(r.name)+'</b><small>'+esc(date(r.time||r.start))+' IST</small>'+
  (r.side?esc(r.side)+' × '+esc(r.q)+' at '+money(r.price)+' · '+money(r.profit):
  '<p>'+esc(r.reason?'Watch only · '+r.reason:'Auto paper')+' · '+esc(r.outcome||'Open')+'</p>Entry '+money(r.entry)+' · Stop '+money(r.stop)+' · Target '+money(r.target)+'<br>Exit '+money(r.exit)+' · P&L '+money(r.pnl)+' · Charges '+money(r.fees))+'</article>'
@@ -100,6 +101,23 @@ export function panel(manual){
  return header+'<h2>Auto paper rankings</h2><p>₹1 lakh per strategy · Independent of your manual portfolio. '+(serverMode?'Server results · 90 days.':'Keep this page visible.')+' New entries stop at 3:25 pm IST.</p><details><summary>How ranking works</summary>Weighted score using expectancy (25%), drawdown (20%), profit factor and positive days (15% each), return relative to drawdown and recent 30% net (10% each), and trading costs (5%). v2 results only. A rank requires 30 closed trades across 10 sessions and no detected gaps or unresolved closes. This is a screening threshold, not proof of profitability. Open P&L is excluded.</details>'+table(history.filter(r=>dayOf(r.start)>=dayOf(Date.now()-89*86400000)),false,false,serverMode?remote?.ranking:null)+'</section>'
 }
 let remote=null,remoteProblem='',nextCheck=0,serverMode=false
+const dayMoney=x=>Number.isFinite(x)?'₹'+x.toLocaleString('en-IN',{maximumFractionDigits:2}):'—'
+export function dayPanel(){
+ const d=remote?.dayTrader,enabled=d?.enabled&&!remote?.paused
+ const ist=new Date(Date.now()+19800000),minute=ist.getUTCHours()*60+ist.getUTCMinutes()
+ const market=ist.getUTCDay()>0&&ist.getUTCDay()<6&&minute>=555&&minute<930
+ const stale=market&&(!d?.last||Date.now()-d.last.time>150000)
+ const status=remoteProblem?'Connection issue':!remote?'Connecting':!d?.enabled?'Schedule unavailable':remote.paused?'Global pause':!market?'Market closed':stale?'Waiting for scan':'Auto running'
+ const pnl=d?.net??0
+ return '<section class="day-trader"><div class="row"><h2>Day Trader</h2><small class="'+(enabled&&market&&!stale&&!remoteProblem?'green':'')+'">'+status+'</small></div><small>Independent paper bot · Live INDmoney</small><div class="day-metrics"><div><small>Starting capital</small><b>₹1,00,000</b></div><div><small>Cash available</small><b>'+dayMoney(d?.cash)+'</b></div><div><small>Realised P&L</small><b class="'+(pnl<0?'red':pnl>0?'green':'')+'">'+dayMoney(d?.net)+'</b></div><div><small>Unrealised P&L</small><b>'+dayMoney(d?.unrealized)+'</b></div><div><small>Closed trades</small><b>'+(d?.count??'—')+'</b></div><div><small>Open / unresolved</small><b>'+(d?.positions?.length??'—')+'</b></div></div><p>'+esc(remoteProblem||(!serverMode?'Background connection unavailable.':d?.last?(Date.now()-d.last.time>150000?'Last scan: ':'')+d.last.status+' · '+date(d.last.time):'Awaiting first scan'))+'</p><div class="day-actions">'+btn('day-details','View details')+'</div></section>'
+}
+function dayDetails(){
+ const d=remote?.dayTrader||{},last=d.last,ctx=d.context||{}
+ const skills=[['Scanner',last?last.scanned+' instruments · '+last.setups+' setups':'Awaiting scan'],['Entry','Completed bar, volume, trend and spread confirmation'],['Exit','Stop, target and 15:25 IST session exit'],['Time Machine','10,000 seeded resampled paths per eligible order; same-session bars, not calibrated odds'],['Budget','Separate ₹1 lakh virtual account; ₹20k equity / ₹10k option position cap'],['Risk','₹500 planned per trade, 5 entries/day, 3 positions, daily/weekly locks'],['Broker','INDmoney quotes; simulated orders only'],['Alerts','Persistent paper fills, stop, target and unresolved exit alerts'],['News','NSE corporate announcements'],['Analyst','NSE financial-results filings (not automated EPS analysis)'],['Pelosi','US congressional PTR index and Indian insider filings; context only']]
+ const trades=(xs,closed=false)=>xs?.map(p=>'<article><b>'+esc(p.name)+' · '+esc(p.setup)+'</b><p>'+p.q+' @ '+dayMoney(p.entry)+' · stop '+dayMoney(p.stop)+' · target '+dayMoney(p.target)+'</p><small>'+(p.unresolved?'Unresolved exit; cash reserved':closed?esc(p.reason)+' · '+dayMoney(p.pnl):'Open paper position')+'</small>'+(p.replay?'<small>Replay: '+p.replay.target+' target / '+p.replay.stop+' stop / '+p.replay.open+' neither of '+p.replay.runs+' paths · '+p.replay.observedTrades+' observed matching trades</small>':'')+'</article>').join('')||'<p>None yet.</p>'
+ const feed=(k,title,url)=>'<h3>'+title+'</h3><small>'+esc(ctx[k]?.status||'Awaiting scheduled data')+(ctx[k]?.time?' · '+date(ctx[k].time):'')+'</small><a href="'+url+'" target="_blank" rel="noopener noreferrer">Official source</a>'+(ctx[k]?.items||[]).slice(0,8).map(x=>'<article><b>'+esc(x.title)+'</b><small>'+esc(x.date)+'</small><p>'+esc(x.description)+'</p></article>').join('')
+ return '<p>Virtual account only. No real orders. News and disclosures are informational, not entry signals. Quote snapshots and gaps can miss exits.</p><div class="day-metrics"><div><small>Closed trades</small><b>'+(d.count??0)+'</b></div><div><small>Winning trades</small><b>'+(d.wins??0)+'</b></div><div><small>Estimated fees</small><b>'+dayMoney(d.fees)+'</b></div><div><small>Planned open risk</small><b>'+dayMoney(last?.risk)+'</b></div></div><h3>All 11 skills</h3>'+skills.map(([name,desc])=>'<article><b>Trader '+name+'</b><small>'+esc(desc)+'</small></article>').join('')+'<h3>Positions</h3>'+trades(d.positions)+'<h3>Recent closed trades</h3>'+trades(d.history,true)+'<h3>Alerts</h3>'+((d.alerts||[]).map(x=>'<article>'+esc(x.msg)+'<small>'+date(x.time)+'</small></article>').join('')||'<p>None yet.</p>')+feed('news','Corporate news','https://www.nseindia.in/static/rss-feed')+feed('analyst','Financial filings','https://www.nseindia.in/companies-listing/corporate-filings-financial-results')+feed('india','Indian insider disclosures','https://www.nseindia.in/static/rss-feed')+feed('us','US congressional disclosures (including Pelosi)','https://disclosures-clerk.house.gov/FinancialDisclosure')
+}
 export function workerText(){
  if(remoteProblem)return remoteProblem
  if(!serverMode)return 'Browser only · Enable background scans in Settings'
@@ -135,6 +153,15 @@ export async function action(id,modal,redraw){
  if(id==='more'){limit+=30;redraw();return}
  if(['Reports','Ranking','Signals','Backtest','Manual'].includes(id)){tab=id;redraw();return}
  const show=(title,body)=>{modal.innerHTML='<div class="row"><h2>'+title+'</h2><button data-live="dismiss">Close</button></div>'+body;if(!modal.open)modal.showModal()}
+ if(id==='day-details'){
+ if(busy)return
+ busy=true
+ try{
+ show('Day Trader','Checking server…')
+ remote=await call('runner',{op:'status'});serverMode=true;remoteProblem='';redraw();show('Day Trader',dayDetails())
+ }catch(e){show('Day Trader','<p>'+esc(e.message)+'</p>'+dayDetails())}finally{busy=false}
+ return
+ }
  if(id.startsWith('worker-')){
  const op=id.slice(7)
  try{

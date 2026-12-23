@@ -128,3 +128,10 @@ footer{text-align:center;margin:28px 0}
 
 .feed{padding:14px 18px;margin:0 0 20px;max-width:none;font-size:14px;color:var(--purple);background:var(--soft)}main>.feed{max-width:none;margin-bottom:20px}.broker .stock{justify-content:space-between;margin:0;border-radius:0}.broker section+section{margin-top:18px}.broker .grid>div>section{margin-bottom:16px}.broker .wallet{order:0}.broker .grid>div{min-width:0}.broker .row{flex-wrap:wrap}.broker section{overflow-wrap:anywhere}@media(max-width:800px){.broker .grid>div{display:block}.broker .grid{gap:0}.broker .grid>div:has(.wallet){order:-1}.broker .grid>div>section+section{margin-top:0}nav button{padding:10px 11px;font-size:13px}}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}.metrics small{display:block;margin-bottom:3px}.metrics b{font-variant-numeric:tabular-nums}.stats article{padding:20px 0}.stats article .row small{white-space:nowrap}.stats article .row b{color:var(--purple)}.stats h1{margin-bottom:20px}
 @media(max-width:800px){nav button{padding:12px 3px;font-size:clamp(10px,3vw,13px);flex:1}.metrics{grid-template-columns:1fr 1fr}.stats article .row{align-items:flex-start}nav{gap:0}}
+.day-trader{border-top:3px solid var(--purple)}
+.day-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0}
+.day-metrics>div{background:var(--bg);border-radius:12px;padding:12px;min-width:0}
+.day-metrics small,.day-metrics b{display:block}
+.day-metrics b{font-size:17px;overflow-wrap:anywhere}
+.day-actions{display:flex;flex-wrap:wrap;gap:8px}
+.day-trader p{font-size:13px}

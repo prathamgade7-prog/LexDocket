@@ -62,7 +62,7 @@ function signalList(){
 function home(){
  const indices=items.filter(a=>a.kind==='Index')
  return '<div class="grid"><div><section><h2>Market today</h2>'+indices.map(line).join('')+(indices.length?chart(indices[0]):'<p>Waiting for index quotes.</p>')+'</section><section><h2>Paper signals</h2><p>17 experimental rules · INDmoney</p>'+button('Strategies','Strategy P&L')+''+
- (signalList()||'<p>'+(fresh()?'No eligible setup. Signals require complete data and risk checks.':'Scanning paused.')+'</p>')+'</section></div><div>'+wallet()+'<section>'+row('<h2>Watchlist</h2>',button('Discover','Browse'))+(s.watch.length?s.watch.map(id=>map[id]?line(map[id]):'<p>'+name(id)+' unavailable '+button('forget:'+id,'Remove')+'</p>').join(''):items.filter(a=>a.kind==='Equity').slice(0,4).map(line).join(''))+'</section></div></div>'
+ (signalList()||'<p>'+(fresh()?'No eligible setup. Signals require complete data and risk checks.':'Scanning paused.')+'</p>')+'</section></div><div>'+wallet()+'<section>'+row('<h2>Watchlist</h2>',button('Discover','Browse'))+(s.watch.length?s.watch.map(id=>map[id]?line(map[id]):'<p>'+name(id)+' unavailable '+button('forget:'+id,'Remove')+'</p>').join(''):items.filter(a=>a.kind==='Equity').slice(0,4).map(line).join(''))+'</section>'+research.dayPanel()+'</div></div>'
 }
 function discover(){
  const rows=items.filter(a=>filter==='Saved'?s.watch.includes(a.id):a.kind===(filter==='Options'?'Option':'Equity'))
@@ -104,7 +104,7 @@ async function refresh(){
  if(document.hidden)return
  brokerStatus=data.broker?.mode==='Automatic'?'Auto renewal · expires '+new Date(data.broker.expires).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' IST':data.broker?'Manual token':''
  lastFailure='';const poll=research.pollWorker(data.background)
- poll.then(()=>{if(page==='Strategies'&&!modal.open)render()})
+ poll.then(()=>{if(['Home','Strategies'].includes(page)&&!modal.open)render()})
  research.setBaskets(data.baskets);stamp=data.now;received=started;open=data.open;warnings=data.warnings;issue=''
  items=data.items.map(a=>{
  const found=Object.entries(s.meta).find(([,x])=>x.code===a.code&&x.expiry>day())
