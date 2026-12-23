@@ -1,0 +1,10 @@
+{
+  "name": "laxmi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local local.js",
+    "build": "node build.js"
+  }
+}
