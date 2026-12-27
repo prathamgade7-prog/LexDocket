@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {windowAt,runTick,keys} from '../lib/paper-runner.js'
 import runner,{schedule,provisionRunner} from '../api/runner.js'
 import {cookie} from '../lib/session.js'
+import {readDayReview,saveDayReview} from '../lib/day-review.js'
 const at=(hhmm,d=17)=>Date.parse('2026-12-'+d+'T'+hhmm+':00+05:30')
 function mockRedis(){
  const store=new Map([[keys[4],'enabled']]),journal=new Map()
@@ -12,6 +13,7 @@ function mockRedis(){
  store.set(args[0],args[1]);return 'OK'
  }
  if(op==='MGET')return args.map(k=>store.get(k)||null)
+ if(op==='GET')return store.get(args[0])||null
  if(op==='EVAL'){
  const [,n,...other]=args
  const [nonce,state,status,pause,...rows]=other.slice(n)
@@ -101,6 +103,60 @@ test('Day Trader starts automatically without a separate enable flag and persist
  await runTick(load,cmd,()=>t)
  const pending=[...journal.values()].find(x=>x.source==='Day Trader')
  assert.equal(pending.unresolved,true);assert.equal(pending.pnl,undefined)
+})
+test('Gemini reviews only a committed new paper entry, and the review survives the exit',async()=>{
+ const {cmd,journal}=mockRedis()
+ const env={GEMINI_API_KEY:'test-key'}
+ let t=at('10:15'),entry=null
+ const load=async()=>{
+ const a=sample(t).items[0]
+ a.bars=a.bars.map((b,i)=>({...b,l:99,h:i===59?104:101}))
+ a.askQty=10000;a.bidQty=10000
+ return {items:[a]}
+ }
+ const run=()=>runTick(load,cmd,()=>t,trade=>{
+ assert.deepEqual(journal.get('day-trader:'+trade.id),JSON.parse(JSON.stringify(trade)))
+ entry=trade
+ })
+ await run()
+ const trade=entry
+ assert.ok(trade)
+ await saveDayReview(trade,cmd,env,async(url,options)=>{
+ assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent')
+ assert.equal(options.headers['x-goog-api-key'],'test-key')
+ assert.ok(!options.body.includes('test-key'))
+ const evidence=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text)
+ assert.equal(evidence.entry,trade.entry)
+ assert.equal(evidence.replay.runs,10000)
+ return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'ignored'},{text:'{"setup":"Volume confirmed the breakout.","risk":"Replay used same-session bars."}'}]}}]})
+ })
+ entry=null
+ assert.equal(await run(),'duplicate')
+ t=at('15:30')
+ await run()
+ assert.equal(entry,null)
+ const position=journal.get('day-trader:'+trade.id)
+ assert.ok(position.unresolved)
+ const olderEntry={...position,id:'older',start:position.start-60000}
+ assert.deepEqual(await readDayReview({positions:[position],history:[olderEntry]},cmd,env),{
+ status:'ready',setup:'Volume confirmed the breakout.',risk:'Replay used same-session bars.',name:position.name,time:position.start
+ })
+})
+test('Gemini exposes bounded review statuses without leaking provider errors',async()=>{
+ const {cmd}=mockRedis()
+ const trade={id:'day:sample:1',name:'SBI',start:at('10:15')}
+ const state={positions:[trade],history:[]}
+ await saveDayReview(trade,cmd,{},()=>assert.fail('Gemini needs a key'))
+ assert.deepEqual(await readDayReview(state,cmd,{}),{status:'disabled'})
+ const env={GEMINI_API_KEY:'test-key'}
+ assert.deepEqual(await readDayReview(state,cmd,env),{status:'waiting'})
+ for(const [response,status] of [
+ [new Response('private provider error',{status:429}),'quota'],
+ [Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'invalid JSON'}]}}]}),'unavailable']
+ ]){
+ await saveDayReview(trade,cmd,env,async()=>response)
+ assert.deepEqual(await readDayReview(state,cmd,env),{status,name:trade.name,time:trade.start})
+ }
 })
 test('production provisioning installs the shared schedule and records it without a UI action',async()=>{
  const calls=[]

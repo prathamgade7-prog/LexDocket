@@ -5,6 +5,7 @@ import {connection,command} from '../lib/redis.js'
 import {keys,report,runTick} from '../lib/paper-runner.js'
 import {runnerMarket} from './market.js'
 import {refreshDayContext} from '../lib/day-context.js'
+import {saveDayReview} from '../lib/day-review.js'
 function signature(){
  return createHmac('sha256',process.env.JWT_SECRET).update('laxmi:paper-scan:v1').digest('hex')
 }
@@ -44,7 +45,13 @@ export default async function runner(req,res){
  if(!process.env.QSTASH_TOKEN?.trim())return fail(503,'Add QSTASH_TOKEN in Vercel Production and redeploy.')
  if(!connection())return fail(503,'Connect Upstash Redis to enable background scans.')
  try{
- if(scheduled){const status=await runTick(runnerMarket);await Promise.allSettled([brief(Date.now(),report,command),refreshDayContext(Date.now(),command)]);return res.json({status})}
+ if(scheduled){
+ let dayEntry
+ const status=await runTick(runnerMarket,command,Date.now,entry=>{dayEntry=entry})
+ const now=Date.now()
+ await Promise.allSettled([brief(now,report,command),refreshDayContext(now,command),saveDayReview(dayEntry,command)])
+ return res.json({status})
+ }
  const op=req.body?.op
  if(op==='enable'){
  if(!process.env.INDMONEY_CLIENT_ID||!process.env.INDMONEY_MPIN||!process.env.INDMONEY_TOTP_SECRET)return fail(503,'Complete automatic INDmoney renewal first.')
