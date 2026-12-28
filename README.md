@@ -1,89 +1,204 @@
-# Laxmi • INDmoney paper trading
+# LexDocket — Bombay High Court Motor Vehicles Act pilot
 
-Deploy the contents of laxmi-vercel-live as the project root in your existing Vercel project. Choose Other, build command npm run build, output dist. Include api and lib at the root. Keep JWT_SECRET, LOGIN_HASH, your chosen INDmoney authentication variables and optional INDMONEY_CODES configured for Production. Never upload a .env file. Redeploy after changing a variable. Local development requires Node 24, npm start and private server settings. Run npm test to run the offline test suite.
+A deployable legal research workspace: advocate chatbot, administrator-managed access, public AWS judgment ingestion, page-level citations, hybrid dense and sparse retrieval, and a durable incremental indexing pipeline.
 
-After sign-in, Home opens INDmoney prices. Refresh manually to check. Regular hours use five-second polling in the visible tab. Outside regular hours use one-minute polling. Times are IST. The schedule is weekday-based, without exchange holiday or special session data. A fetch time is not a trade timestamp. Feed access depends on broker permissions. Manual tokens require replacement after expiry. Automatic mode uses the broker-provided expiry. Never use real money based on these experimental setups.
+**This is a pilot, not a complete or certified legal database.** No judgments are bundled, and deployment requires one-time service provisioning. The system does not provide legal advice, check all subsequent treatment, or certify the authority of a precedent. It is restricted to the Bombay High Court (all available dataset benches) and the Motor Vehicles Act, 1988, including relevant accidents/compensation disputes. No fabricated sample cases or pre-populated research answers are included.
 
-Indices come from the index master. Stocks include SBI, Infosys, HDFC Bank and Reliance. The NSE master also supplies up to 12 additional EQ stocks. Add up to six NSE or BSE equity codes via INDMONEY_CODES, separated by commas. Discover shows equity and up to twelve nearby option legs per index for NIFTY, BANK NIFTY and SENSEX for the first expiry after today. Lots come from the expiry-specific search. No same-day expiry or expiry settlement. Close practice positions before expiry. Reset the simulation in Settings if a contract is no longer accessible.
+## 1. Architecture and costs
 
-Quotes are polled snapshots. Orders need recent completed candles, bid and ask and an acceptable spread. Current quote timestamps cannot be independently verified. Scheduled simulations can run while the browser is closed. Rules require sufficient completed candles and a tradable quote. Missing history can suppress signals. Custom price alerts and manual fills run only in the visible tab. No tick capture, real orders or guaranteed stops. Automatic simulations use displayed depth when supplied. Fees are estimates. Limits and stops are local simulated orders. The experimental rules have no proven returns.
+| Component | Implementation | Plan/cost |
+|---|---|---|
+| Web UI + API | HTML/CSS/JS, Node.js serverless function | Vercel Hobby for personal/non-commercial evaluation only |
+| Identity, users and operations | Supabase Auth and PostgreSQL | Supabase Free; subject to storage, inactivity and other quotas |
+| Vector and passage storage | Qdrant Cloud, named dense 512-d and sparse lexical vectors, disk-backed payload | Free cluster, currently 1 GB RAM / 4 GB disk; usage limits apply |
+| Source judgments | Dattam Labs public AWS S3 dataset | No AWS account or AWS credentials required |
+| Embeddings and response generation | OpenAI text-embedding-3-small (512 dimensions), gpt-4o-mini | API usage is separately billed; ChatGPT subscription does not cover it |
+| Bulk worker | GitHub Actions or local Python 3.12 | GitHub quotas apply; local execution avoids hosted runner usage |
+| Official statute snapshot | India Code PDF | Public source; verify current version, commencement dates and amendments |
 
-Use one tab and one device. Browser storage keeps paper data even after sign-out. Login throttling runs per instance and also uses Redis when connected. Use Vercel access controls and rate limits for private use.
+The free-tier vector budget defaults to 75,000 passages, **not 75,000 cases** nor a guarantee that the cluster can fit that many. A large corpus will hit memory/disk or API limits. Start with one year, measure Qdrant usage, adjust the configured cap down if needed, then expand. Do not assume the complete Bombay corpus fits a free cluster. Each scan processes all available partitions for selected years; it indexes only documents matching the rule-based relevance filter. OCR failures and missing metadata are flagged. The dataset's date coverage and source update cadence can vary.
 
-## Strategies
-Open Strategies for S1–S17 profit, loss, realised net and open P&L. An unavailable open quote displays a dash. Home → Paper signals lists eligible source buttons. Choose one source to attribute a paper order. Selecting an instrument directly uses the first current matching signal, shown before confirmation. Multiple signals do not duplicate any fill. Prior and manual orders remain separate. Manual trades are never entered automatically. Pending limits retain the original source until filled or cancelled. Reports include model fees and reflect your edited quantities and exits. No backtested or untraded returns.
+Vercel's Hobby plan is personal/non-commercial only. Do not deploy it under Hobby for actual commercial legal practice. Review the current plan terms before making it available to a firm. This design avoids bulk archive downloads on Vercel: those happen on the dedicated worker.
 
-S1–S9 use intraday price, trend, momentum, volume and levels. S6 uses previous equity session data. S10–S13 use NIFTY option data with directional and momentum confirmation. PCR uses only matched strikes in the sampled chain. S14–S16 use equity daily candles, with S16 measured against NIFTY. S17 combines one- and five-minute trends. Some rules overlap. All entries buy equity or option premiums, including puts. No short positions. See strategies.mjs for the exact experimental thresholds. No live broker order endpoints.
+Dataflow:
+```
+Advocate -> Vercel UI/API -> Supabase Auth + roles
+                        -> OpenAI query embedding
+                        -> Qdrant dense + lexical candidate retrieval
+                        -> reciprocal rank fusion / document cap
+                        -> OpenAI evidence-bound answer
+                        -> numbered PDF page citations
 
-## Background strategies on Vercel Hobby
+Administrator -> Vercel API -> Supabase durable job
+                            -> GitHub workflow dispatch
+AWS public S3 -> Python worker -> extract PDF / OCR / relevance screen
+                -> OpenAI embeddings -> Qdrant upsert
+                -> Supabase checkpoint, status, counters, review queue
+```
 
-1. Use the same private production Vercel project and connect Redis and automatic INDmoney renewal below. Close any old browser-only paper positions before switching. Server accounts start separately; earlier browser trades stay in local storage and the existing journal.
-2. In https://console.upstash.com open QStash. Select the free plan if available. Copy the QStash token to QSTASH_TOKEN in Vercel Production only. If your QStash console lists a regional API base, set QSTASH_URL to that exact HTTPS origin. Redis and QStash credentials are different. No signing keys or browser secrets required.
-3. Deploy once. Vercel normally supplies VERCEL_PROJECT_PRODUCTION_URL. Only if missing, set LAXMI_PRODUCTION_HOST to the stable production hostname such as laxmi-mauve.vercel.app without a scheme or slash. The callback must be reachable by QStash. It checks a separate HMAC-derived server credential and rejects unauthenticated calls. Do not publish that credential. If Vercel Deployment Protection blocks callbacks, check delivery logs before changing access.
-4. The production build provisions the schedule automatically. Settings → Repair schedule remains a troubleshooting option. QStash schedules one POST per minute from 03:00 through 10:59 UTC weekdays (480 scheduled deliveries). Only 09:15–15:29 IST calls INDmoney. 15:30–15:34 marks unresolved exits, other calls return idle. The time gate assumes normal weekdays. No holiday calendar or special trading sessions. No orders without fresh candles and suitable quotes. One scheduled attempt per minute, no backfill or automatic delivery retries.
-5. During regular hours close the app for a few minutes. Reopen Settings → Check last scan and verify the IST timestamp, prices and QStash delivery logs. Strategies shows server outcomes and 90-day funded rankings. A delay over 150 seconds is flagged during market hours. Results are sampled, so intraminute stops can be missed. Open positions, risk limits and automatic outcomes live in Redis. Browser-only alerts, manual positions and local replay capture still need a visible tab.
-6. Use Pause auto entries to allow exits only. To stop all runs, pause or remove the schedule in QStash after checking open paper positions. Use Repair schedule after a signing secret rotation, domain change or schedule deletion. Check quotas for Vercel, Redis, QStash and the broker. If QSTASH_TOKEN is set but scheduling is incomplete, browser-side auto execution is disabled to prevent double counting. Without QSTASH_TOKEN the previous visible-tab behavior remains.
+## 2. Deploy in order
 
-## Automatic INDmoney authentication
+The current Vercel deployment uses Gemini and Upstash Vector. Set `GEMINI_API_KEY` as a server-only Production secret. `GEMINI_CHAT_MODEL` defaults to `gemini-3.5-flash-lite`. Use an Upstash dense index with 512 dimensions and cosine similarity. The Vercel Marketplace connection supplies `UPSTASH_VECTOR_REST_URL` and the tokens. The web app uses the read-only token when present. The worker uses `UPSTASH_VECTOR_REST_TOKEN` for updates.
 
-Use only on a trusted private Production deployment. The server holds both authentication factors. A compromised server could obtain account-level credentials. Never place these values in Git, browser storage, client code, chat, a screenshot, or a Preview deployment. Restrict production deployments and rotate secrets if disclosed.
+For ingestion with this setup, supply the worker with the Supabase credentials, `GEMINI_API_KEY`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. The worker and chatbot use `gemini-embedding-2`. Reindex any existing corpus when switching embedding models. The Qdrant and OpenAI setup in the following sections remains available for existing deployments.
 
-1. Connect Upstash Redis first using the database section below. Keep JWT_SECRET stable. In Settings verify Check Redis & view history.
-2. Open https://www.indstocks.com/app/api-trading/access-tokens and choose Setup TOTP. Confirm the authenticator link. Keep the Base32 setup secret in a private password manager during setup. If already enrolled and the original key was lost, INDstocks requires disabling TOTP and enrolling again. That invalidates existing TOTP access.
-3. Add these three sensitive server variables to Vercel Production only. INDMONEY_CLIENT_ID is the Client ID shown after enrollment. INDMONEY_MPIN is your account MPIN, preserving leading zeros. INDMONEY_TOTP_SECRET is the Base32 setup key, not the changing six-digit code, QR image or otpauth URI. The three variables together override the old INDMONEY_TOKEN. Partial configuration pauses requests. To return to manual mode remove all three and supply a valid INDMONEY_TOKEN.
-4. Redeploy once. Sign in, then open Settings → Check INDmoney endpoints. Check for Automatic and an IST expiry plus successful quote responses. The first authenticated market request after expiry renews the token. Scheduled server scans also trigger automatic renewal.
-5. Only one TOTP-generated token can stay active per broker account, including other integrations. Do not run two separate token generators. A revoked token is not automatically reissued before the cached expiry. For invalid credentials, generation pauses for the rejected configuration. Correct the credentials before redeploying. If a corrected setup is still blocked, review the broker lockout status before manually clearing the relevant blocked key in Redis. Never repeatedly retry a wrong MPIN.
+### A. Create a private GitHub repository
 
-The server uses AES-256-GCM for cached broker tokens and a shared Redis reservation to avoid duplicate generation. On Redis failure automatic generation stops. Transient failures use cooldowns. Provider documentation at https://api-docs.indstocks.com/Users/
+Extract this ZIP. Upload the **contents** of the LexDocket-Vercel folder (including hidden .github directory) to a GitHub repo on the main branch. Do not upload .env or real keys. If using Git:
 
-## Automatic paper trading and signal outcomes
+```bash
+git init
+git add .
+git commit -m "Initial LexDocket pilot"
+git branch -M main
+git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
+git push -u origin main
+```
 
-Strategies → Ranking lists 17 independent virtual accounts starting at INR 100,000. Manual trades stay in Strategies → Manual. Every observed eligible signal is tracked once per strategy, instrument and closed candle. Auto entries use the observed ask and close at sampled bids. Each account has a fixed INR 500 planned risk cap, INR 20,000 position cap, three positions, five daily entries and minimum 1.5 reward/risk after model fees. The risk input under Settings is for manual trades. Settings → Pause auto entries prevents new server entries and leaves exits enabled. Blocked setups remain watch-only and have no effect on ranked returns. New automatic positions stop at 15:25 IST. Active quotes then trigger estimated session exits. Missing exits become unresolved on the next observed session. Automatic trades run on the server after setup.
+### B. Supabase
 
-Strategies → Signals displays the latest 150 server outcomes after setup. Rankings use the weighted score described under Ranking. At least 30 closed trades over 10 sessions and no detected data gaps or unresolved automatic exits are required to receive a rank. These are provisional screening criteria and do not validate profitability.
+1. Create a Free project at https://supabase.com/dashboard.
+2. Open SQL Editor, paste and run all of supabase/schema.sql. It creates tables, RLS, RPCs, and indexes. No browser client is allowed to read them directly.
+3. Under Authentication > Users, create a confirmed email/password user for yourself (use a strong unique password).
+4. In SQL Editor run the following, replacing the email with that exact account:
+```sql
+insert into public.profiles(id,email,role)
+select id,email,'admin' from auth.users where email='your-email@example.com'
+on conflict(id) do update set role='admin',active=true;
+```
+5. Verify one admin: `select email, role, active from public.profiles;`
+6. Obtain project URL and the backend service-role key from Project Settings / API keys. Use the legacy service_role JWT key (not the publishable or anon key). Keep it server-only.
+7. Disable public signups in Authentication settings. Users are provisioned by admin. No public registration UI is included.
 
-## Historical testing
+### C. Qdrant
 
-Strategies → Backtest → Choose dates requests the seven days before your chosen end date. S1–S9 and S14–S17 run on your selected group of up to four stocks with available daily and benchmark history. Entries use the next minute open plus 0.05% slippage. Stops take precedence when both exits are touched in a bar. End-of-session exits use candle closes. Results depend on the selected period, fixed universe and available data.
+1. At https://cloud.qdrant.io/ create a free cluster. Choose a nearby available region if possible.
+2. Copy the cluster HTTPS URL and API key. Do not share the key in frontend code.
+3. The worker creates the collection `lexdocket_mva_bhc_v1` automatically on first run. You do not need to manually create a collection. If an incompatible collection already exists, choose a fresh collection name and set it in both Vercel and the workflow.
+4. In Qdrant console monitor points, RAM and disk. The app's internal cap is only a safeguard, not a storage entitlement.
 
-Historical price candles do not reconstruct OI, bid/ask or Greeks. S10–S13 use the first observed chain snapshot per minute saved while the browser is visible. Local IndexedDB retains up to 14 calendar days. Replay coverage is limited to observed minutes. Snapshot replays can differ from five-second forward results. Neither backtests nor simulated wins are guarantees.
+### D. OpenAI API
 
-## Verification
+1. Create an API project and key at https://platform.openai.com/.
+2. Configure billing/usage alerts and limits for your project according to your acceptable spending.
+3. Use the same key/model for indexing and querying. The embedding model is fixed to text-embedding-3-small, 512 dimensions. Changing it requires a fresh collection and reindex.
+4. The default chat model is gpt-4o-mini. Override OPENAI_CHAT_MODEL if your project uses a compatible Chat Completions model.
 
-Settings → Check INDmoney endpoints exercises the read-only endpoints used here, including quote snapshots, instrument master, contract searches, expiries, chains, minute and daily candles. Received means a response contained sample data. Check warnings for missing instruments and compare live prices manually with your broker. No order test is made.
+No confidential case facts should be submitted without reviewing provider data processing, professional confidentiality, consent and applicable obligations. The pilot UI requires confirmation of anonymisation. It does not persist research prompts or answers to the application database; OpenAI, infrastructure, or browser behaviour is governed by their own controls.
 
+### E. GitHub Actions bulk ingestion
 
-## Vercel database setup
+Go to your GitHub repository > Settings > Secrets and variables > Actions > New repository secret. Add:
 
-1. Open the existing Laxmi project on Vercel. Under Storage or Marketplace choose Upstash Redis and select Free. Connect the database to the Production environment. Do not choose a paid plan if Free is unavailable.
-2. Verify Vercel added KV_REST_API_URL and KV_REST_API_TOKEN or UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. Use the write token, never a read-only token. No SQL or frontend secrets are needed. Keep your existing JWT_SECRET, LOGIN_HASH, your chosen INDmoney authentication variables and optional INDMONEY_CODES.
-3. Deploy this folder at the root of the existing project. Run npm run build and use dist as the output folder. The api and lib folders must be part of the source.
-4. Sign in. In Settings run Check Redis & view history. An empty journal is normal on first connection. Then check INDmoney endpoints and review any warnings. A successful connection does not guarantee quote freshness or strategy returns.
-5. Keep a tab visible for manual trading only. Each session uploads previously recorded automatic outcomes and manual fills in batches. Replay records and active browser balances are local. Cloud rankings read up to 10,000 recent journal events. Do not run two active devices concurrently. Back up records independently and monitor the database quota. Server scans pause during Redis outages.
+- SUPABASE_URL
+- SUPABASE_SERVICE_ROLE_KEY
+- QDRANT_URL
+- QDRANT_API_KEY
+- OPENAI_API_KEY
 
-## Before relying on this deployment
+The workflow (.github/workflows/ingest.yml) is already included. Enable Actions. It installs PDF/OCR dependencies and invokes worker/ingest.py. It also checks for queued jobs daily; it does not create scans on its own. If paused because of time/capacity, an administrator must resume deliberately. To trigger from Vercel, create a fine-grained GitHub personal access token with access to **only this repository**, Actions read/write permission, and set an expiry. The dispatch call does not need source write access.
 
-Check your production login and logout, database writes and history after refreshing, INDmoney sample prices, instrument metadata, end-of-day closures and stale feed handling. The local test suite uses mocked provider responses. Run npm run build before npm test. This private paper simulator has no live order path. Use Vercel access controls and request limits. A shared login gives all signed-in users access to the same journal.
+If you do not want to use GitHub Actions, use the local worker instructions below. You can queue a job even if dispatch is unavailable, then execute the worker locally.
 
-## Reports and shared-capital experiments
+### F. Vercel
 
-Use Strategies → Reports for v2.0 results. Independent S1–S17 accounts remain separate. Master considers every eligible signal once per instrument per candle in feed order. Selective prioritises confirmations from distinct strategy families, score and option quality. The two accounts each start with INR 100,000. Neither account sends orders. Never add their profits. Period totals include closed trades by entry date in IST. FY starts 1 April. Master and Selective retain up to 370 days of compact server records, with earlier realised balances carried forward. Strategy evidence uses 90 calendar days. Missing exits reserve outstanding capital and lock that account for the week. Review the journal for gaps. Pre-v2 trades remain in the journal and existing strategy balances.
+1. Go to https://vercel.com/new, import the GitHub repository.
+2. Framework preset: Other. Root directory: repository root. No build command or install dependencies required (native fetch and Node built-ins only). Output directory public is set in vercel.json.
+3. Add production environment variables:
 
-Shared limits include three concurrent positions, one per mapped exposure group, INR 20,000 per position, planned risk up to INR 500 per trade and INR 1,500 across open positions. Day and week loss thresholds are INR 2,000 and INR 5,000. Two losses pause entries for 30 minutes. Giving back half of a realised daily peak of INR 1,500 or higher also pauses entries. These checks cannot cap gap losses. Sector mapping covers named banks, IT stocks and index options. Other stocks are grouped by code.
+| Name | Value |
+|---|---|
+| SUPABASE_URL | Same as GitHub secret |
+| SUPABASE_SERVICE_ROLE_KEY | Same as GitHub secret |
+| QDRANT_URL | Same as GitHub secret |
+| QDRANT_API_KEY | Same as GitHub secret |
+| QDRANT_COLLECTION | lexdocket_mva_bhc_v1 |
+| OPENAI_API_KEY | Same as GitHub secret |
+| OPENAI_CHAT_MODEL | gpt-4o-mini |
+| GITHUB_REPO | YOUR_USERNAME/YOUR_REPO |
+| GITHUB_TOKEN | Fine-grained Actions token |
+| GITHUB_REF | main |
 
-Selective keeps INR 30,000 available and caps trend, breakout, options, reversal and swing-style entries at INR 20,000, 15,000, 10,000, 10,000 and 15,000. All trades remain intraday. Missing index context suppresses Selective entries. Quality filters use liquidity, spread, delta, expiry and IV with optional Greek adjustments. After a one-risk-unit gain it attempts a half exit in whole lots, moves the stop toward break-even and trails. It also checks momentum and 45-minute time exits. Master maintains fixed stops and targets. Comparing the two includes different entry filters. A strategy with 30 or more closes on 10 or more days, no gaps, negative net and recent net and fewer than half profitable days is excluded from Selective confirmations until it recovers. Independent measurement continues.
+4. Deploy. Open the assigned Vercel URL, sign in using the bootstrap admin.
+5. Do not place environment values in public/ or source control. Redeploy after environment changes.
 
-Costs use modelled intraday brokerage, exchange, STT, stamp duty, SEBI, IPFT and GST per fill. Check finance.mjs against https://www.indmoney.com/pricing and actual contract notes when rates change. No income tax, expiry exercise, financing or special charges. Quotes are snapshots, missing depth assumes full size, and candle exits use 0.05% slippage. The partial entry minute cannot be reconstructed reliably. If stop and target both occur the stop wins. Missing bars can affect results. Market and hour tables pool independent accounts, so repeated signals may be correlated.
+### G. First ingestion and acceptance
 
-Backtest compares v2.0 with v2.1 using 10% wider stop-to-target distance on a chronological split. Equities and archived option chains replay separately. Choose PAPER_TRIAL_STRATEGIES in Vercel Production (for example S1,S5) to approve additional isolated paper accounts after reviewing results. Redeploy. Remove IDs to stop new trials. Open exits continue. Trial comparisons begin with the first trial record and include baseline activity during any trial pauses. No production strategy is replaced automatically.
+1. Administration > Corpus ingestion. Enter 2024 to 2024 as a starting point (choose any available year).
+2. Queue scan. If dispatch fails, go to GitHub Actions > LexDocket ingestion > Run workflow. It claims the queued job.
+3. Observe status and scanned/matched/points counters on the admin page (Refresh). On a fresh collection, this can take a while because PDFs must be scanned. It runs for about 40 minutes per invocation, then pauses for an admin to resume, retaining checkpoints.
+4. Check Qdrant console for actual points. Review extraction failures and missing metadata. An index of zero points is not a working legal corpus.
+5. Create an advocate account with an initial unique 12+ character password and share it securely. Ask the advocate to change the password immediately.
+6. Sign in as the advocate in a separate window. Verify only Case research is visible. Research your chosen issue, e.g. “Find judgments on the insurer’s liability where a driving licence breach is alleged.” Inspect each original judgment and its PDF page. Do not assume that a case returned is relevant or authoritative.
+7. Test out-of-scope and unsupported questions, user disabling, empty results, and a resumable scan before expanding.
+8. For future AWS updates, queue another scan for the desired years. The worker skips unchanged completed tar archives using the AWS ETag, resumes partially processed archives by member ordinal, and uses stable vector IDs. New/changed archives are reprocessed. It does not automatically reconcile source deletions or remove all stale previously indexed material; a new collection/rebuild is needed for a full refresh.
 
-The existing QStash schedule also generates in-app weekday briefings at 09:00, 12:30 and 15:35 IST. The first callback within five minutes of each time generates the report. For optional Telegram delivery, start a private conversation with your bot and configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID as server variables, then redeploy. Each briefing includes account figures. No delivery unless both variables are present. The latest briefing per slot is kept in Redis. Inspect delivery status and check that the scan timestamp advanced while your browser was closed. No holiday calendar, guaranteed delivery, or guarantee that provider quotas will cover a full session.
+## 3. Optional local worker (Windows)
 
-## Day Trader bot
-Home > Watchlist > Day Trader is an isolated automatic paper portfolio with INR 100,000 starting capital. The production build automatically provisions the existing QStash schedule when all production credentials are configured. Day Trader runs automatically during market hours without a separate start or pause action; its home panel is read-only. The existing global background pause remains an emergency safety override for all entries, including Day Trader; exits continue. Requires automatic INDmoney renewal, Redis and QStash as above. Uses live sampled data and simulated orders. Equity and available NIFTY, BANK NIFTY and SENSEX option legs are supported (long premium only). No leverage or same-day expiry. The scanner is limited to the existing INDmoney basket, not the entire exchange.
-The 11-skill workflow is adapted from Jake Schincariol's MIT-licensed day-trader-skill (see DAY-TRADER-LICENSE.txt and https://github.com/Jakeschincariol/day-trader-skill). It uses native JavaScript rather than executing the US-market Claude skills. Opening-range breakout, momentum flag and bounce rules use completed bars and liquidity confirmation. Time Machine uses 10,000 reproducible paths from observed same-session returns, up to 90 minutes, and records outcomes of matching observed bot trades; it does not reproduce the original 60-session, time-of-day backtest. News and earnings filing headlines and Indian insider disclosures use NSE RSS, and the US House Clerk filing index supplies PTR metadata (including Pelosi where present). These feeds are informational only, not verified sentiment, earnings financial ratios or PDF transaction extraction. Feed failures are displayed; trading uses technical data only. US disclosures can lag the transactions. Network feeds are refreshed on scheduled 15-minute boundaries (US index once daily after success).
-The bot uses modelled fees, available depth, one position per group, max INR 500 planned loss per trade, INR 20,000 equity / 10,000 option position caps, at most 5 daily entries and 3 simultaneous positions, existing daily/weekly loss and cooldown limits. At 15:25 IST it attempts to exit at the sampled bid; if no exit is observable before session close, capital is reserved and new entries lock. Never invent a fill. The Day Trader account and history are persisted atomically with the background runner. It is not live-money trading or validated profitability. Feed freshness, schedule, liquidity and holiday-calendar limitations from the existing portal still apply.
+Install Python 3.12 and Tesseract OCR (with eng, hin, mar data) if OCR is enabled. Create a copy of .env.example named .env in the repo root and add required credentials. Do not commit it.
 
-### Gemini paper trade reviews
+```cmd
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -r worker\requirements.txt
+python worker\ingest.py
+```
+If Tesseract data is unavailable, set ENABLE_OCR=0 in .env, and understand scanned documents will be queued for review instead. A local worker must run from the repository root. Do not run a local worker at the same time as the GitHub worker. The database lease and GitHub concurrency reduce accidental overlap; a stalled worker can be reclaimed after lease expiry. Avoid stopping mid-write, which can temporarily leave a partial document in the index until resumed.
 
-To enable reviews, set `GEMINI_API_KEY` in Vercel Production and redeploy, or set it in the ignored `.env.local` for a local server. The server uses `gemini-3.5-flash-lite` by default. Set `GEMINI_MODEL` to override it. Each newly recorded paper entry sends its instrument code, setup, entry, stop, target, planned loss and replay summary to Gemini. The scheduled runner makes one request per new entry, up to five per session. Go to **Day Trader → View details** to see the latest entry's review. Reviews are advisory and stored in Redis for 30 days. Paper trading uses the existing rules independently of Gemini.
+Optional .env worker settings:
+```
+ENABLE_OCR=1
+WORKER_MINUTES=40
+MAX_INDEX_POINTS=75000
+```
+
+## 4. Corpus and indexing details
+
+Source bucket **s3://indian-high-court-judgments**, region ap-south-1, court code **27_1**. Worker lists only `data/tar/year=YYYY/court=27_1/` and obtains available archives across all benches. Reads corresponding `metadata/parquet/year=YYYY/court=27_1/bench=BENCH/metadata.parquet`. PDF filename is matched with metadata pdf_link basename; when unavailable, source filename is used and review flagged. Public PDF URLs are built from the published partition and member basename; availability is not individually validated. Users must verify links against official sources as necessary.
+
+Each page is extracted separately with PyMuPDF. Low-text pages use optional Tesseract OCR. Explicit Motor Vehicles Act and MACT-related English/Hindi/Marathi patterns screen documents for indexing. This rule is deliberately broad, not a reliable legal classifier: related cases may be missed, some matches incidental, and references to older statutes may be present. Entire matched PDF text is chunked page by page with overlaps; this helps distinguish the facts and actual holdings from isolated Act mentions. Source metadata, page, PDF path, content hash and vectors are stored. The worker attempts the official India Code Act PDF separately, with an explicit statute label.
+
+Document identity uses CNR + decision date + order number when available; otherwise exact PDF source key. Stable UUIDs use identity, SHA256 PDF version and chunk ordinal; changed versions are deleted after replacement points are written. Duplicate orders lacking matching metadata can remain. Completed archive checkpoints persist; new/changed ETags replay. Errors that prevented extraction or OCR go to the admin review queue. The review button acknowledges only, not corrects or manually ingests a judgment. For corrections, adjust the worker and re-scan using SQL checkpoint reset or rebuild in a fresh collection. No direct arbitrary PDF upload or scraping of court portals is enabled.
+
+## 5. RAG behaviour and legal quality
+
+Research combines dated, source-linked legislation and judgment summaries in `lib/authorities.mjs` with the ingested Bombay High Court judgments. The decision-year filter uses a verified judgment date, while the archive year remains part of the source address. Undated judgments are omitted from a decision-year search. The older statute snapshot is excluded from answer retrieval.
+
+The answer uses separately cited propositions. A second model pass checks each proposition against its cited evidence before display. Partial answers identify open facts or authority. If generation or review fails, linked source summaries can still be read on their own. These checks are automated. A lawyer must verify the operative version and current treatment of authority before relying on a conclusion.
+
+For selected recurring issues, the fallback supplies conditional research notes linked to the applicable primary authorities. The two Bombay High Court PDFs in `public/sources/` are unmodified copies from the Dattam Labs Indian High Court Judgments dataset (AWS Open Data, CC BY 4.0). They keep the cited pages accessible when individual AWS PDF links fail.
+
+Search runs only over the pilot scope filter, with optional exact year and source bench code. Dense semantic retrieval and hashed lexical token retrieval (not calibrated BM25) are fused by reciprocal rank; the context limits to 12 passages and at most three per document. Year/bench filters select cases, excluding the unfiltered Act snapshot. Source references include available title, CNR, date, bench, PDF page and evidence excerpt. Sources remain visible even when the answer is refused as insufficient. Select the follow-up checkbox to send the previous question; conversation history is only held in browser memory until logout/new research/reload.
+
+The model receives retrieved excerpts as untrusted data, not instructions, and is required to cite [S#] references. The server checks the existence and range of citation IDs and discards answers with missing or invalid IDs. This is **not** semantic verification that a cited excerpt proves the claim. Review original orders; distinguish binding holdings, obiter, interim orders, fact-specific decisions, amended provisions, and later treatment. The app deliberately doesn't claim completeness, good-law status, legal advice or official affiliation.
+
+Suggested lawyer acceptance test: build an evaluation set of 20–50 real questions and gold judgments, including negative/contrary cases, amendment timing and non-MVA questions. Measure recall@12, source validity, citation entailment and answer abstention manually. Before real client use, introduce a citator, editorial review, security and confidentiality assessment, backup/restore and monitoring, access audits, stronger MFA/session lifecycle, robust OCR, budget enforcement, and a production hosting plan.
+
+## 6. Tests and file map
+
+```bash
+npm test
+python -m unittest discover -s tests -p 'test_*.py'
+python -m py_compile worker/*.py
+node --check public/app.js
+```
+
+The included tests are local unit/mocked API tests, not live-provider integration tests. No keys, live deployment or indexed judgments were supplied during development. No end-to-end production validation or legal gold-set benchmark has been completed. Follow acceptance steps before relying on results.
+
+- public/: responsive login, case research, source cards and admin console
+- api/index.js: authenticated actions and research orchestration
+- lib/: provider REST integrations, retrieval & citation helpers
+- worker/: standalone PDF/parquet/archive processing and indexing
+- supabase/schema.sql: profiles, jobs, archive checkpoints, review, activity, secure RPCs
+- .github/workflows/ingest.yml: on-demand runner and daily queued-job check
+- tests/: local Node and Python tests
+
+## 7. References and attribution
+
+- AWS Registry of Open Data: https://registry.opendata.aws/indian-high-court-judgments/
+- Dataset documentation: https://github.com/vanga/indian-high-court-judgments/blob/main/opendata/docs/dataset.md
+- Dataset provider: Dattam Labs, judgments sourced from eCourts. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ . This project extracts, chunks and embeds the source materials.
+- Motor Vehicles Act, 1988: https://www.indiacode.nic.in/indiacode/handle/123456789/1798
+- Vercel Hobby terms: https://vercel.com/legal/terms
+- Qdrant Cloud: https://qdrant.tech/cloud/
+- Supabase pricing: https://supabase.com/pricing
